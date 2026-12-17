@@ -29,6 +29,9 @@ window.__ModuleLoader__.load({
         'heading.default': '工作区',
         'heading.hint': '双击修改标题，清空可恢复默认',
         'menu.addChild': '添加子工作区',
+        'menu.setDirectory': '设置工作目录…',
+        'menu.changeDirectory': '更改工作目录…',
+        'menu.clearDirectory': '清除工作目录',
         'actions.addWorkspace': '添加工作区',
         'actions.newSession': '新建会话',
         'actions.search': '搜索工作区或会话',
@@ -63,6 +66,9 @@ window.__ModuleLoader__.load({
         'created': '已创建工作区',
         'createdChild': '已创建子工作区',
         'virtual.hint': '分组，会话在',
+        'directory.set': '已设置工作目录：{path}',
+        'directory.cleared': '已清除工作目录',
+        'directory.pickFailed': '选择目录失败：{message}',
         'moved': '已移动会话',
         'rail.search': '搜索',
         'expandGroup': '展开分组',
@@ -96,6 +102,9 @@ window.__ModuleLoader__.load({
         'heading.default': 'Workspaces',
         'heading.hint': 'Double-click to rename; clear it to restore the default',
         'menu.addChild': 'Add child workspace',
+        'menu.setDirectory': 'Set working directory…',
+        'menu.changeDirectory': 'Change working directory…',
+        'menu.clearDirectory': 'Clear working directory',
         'actions.addWorkspace': 'Add workspace',
         'actions.newSession': 'New session',
         'actions.search': 'Search workspaces or sessions',
@@ -130,6 +139,9 @@ window.__ModuleLoader__.load({
         'created': 'Workspace created',
         'createdChild': 'Child workspace created',
         'virtual.hint': 'group, sessions run in',
+        'directory.set': 'Working directory set: {path}',
+        'directory.cleared': 'Working directory cleared',
+        'directory.pickFailed': 'Could not choose a directory: {message}',
         'moved': 'Session moved',
         'rail.search': 'Search',
         'expandGroup': 'Expand group',
@@ -163,6 +175,9 @@ window.__ModuleLoader__.load({
         'heading.default': 'ワークスペース',
         'heading.hint': 'ダブルクリックで名前を変更、空欄で既定に戻す',
         'menu.addChild': '子ワークスペースを追加',
+        'menu.setDirectory': '作業ディレクトリを設定…',
+        'menu.changeDirectory': '作業ディレクトリを変更…',
+        'menu.clearDirectory': '作業ディレクトリを解除',
         'actions.addWorkspace': 'ワークスペースを追加',
         'actions.newSession': '新しいセッション',
         'actions.search': '検索',
@@ -197,6 +212,9 @@ window.__ModuleLoader__.load({
         'created': 'ワークスペースを作成しました',
         'createdChild': '子ワークスペースを作成しました',
         'virtual.hint': 'グループ、セッションの実行先は',
+        'directory.set': '作業ディレクトリを設定しました：{path}',
+        'directory.cleared': '作業ディレクトリを解除しました',
+        'directory.pickFailed': 'ディレクトリを選択できませんでした：{message}',
         'moved': 'セッションを移動しました',
         'rail.search': '検索',
         'expandGroup': 'グループを開く',
@@ -539,6 +557,39 @@ window.__ModuleLoader__.load({
       return 'vk-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8)
     }
 
+    /**
+     * Optional working directories chosen by the user, keyed by virtual group id.
+     * A group without an entry keeps the old behaviour: the nearest real
+     * ancestor's directory is used for new sessions.
+     */
+    function normalizeDirectories(value) {
+      if (!isRecord(value)) return {}
+      const directories = {}
+      for (const [id, path] of Object.entries(value)) {
+        if (typeof id !== 'string' || id === '' || typeof path !== 'string') continue
+        const trimmed = path.trim()
+        if (trimmed !== '') directories[id] = trimmed
+      }
+      return directories
+    }
+
+    /**
+     * Host Workspaces that back a virtual group's chosen directory.  The
+     * Workspace must stay registered on the Host so that sessions created in
+     * it have a real owning Workspace (the composer and membership rely on
+     * that); the tree draws the virtual group instead of the backing row.
+     */
+    function normalizeBackings(value) {
+      if (!isRecord(value)) return {}
+      const backings = {}
+      for (const [id, workspaceId] of Object.entries(value)) {
+        if (typeof id !== 'string' || id === '' || typeof workspaceId !== 'string') continue
+        const trimmed = workspaceId.trim()
+        if (trimmed !== '') backings[id] = trimmed
+      }
+      return backings
+    }
+
     /** Move one child record before another (or to the end of its parent run). */
     function moveChildRecord(children, id, anchorId) {
       const record = children.find(entry => entry.id === id)
@@ -552,7 +603,7 @@ window.__ModuleLoader__.load({
 
     function createStore() {
       const read = () => {
-        const empty = { title: null, assign: {}, order: {}, collapsed: {}, children: [] }
+        const empty = { title: null, assign: {}, order: {}, collapsed: {}, children: [], directories: {}, backings: {} }
         if (typeof localStorage === 'undefined') return empty
         try {
           const raw = localStorage.getItem(STORAGE_KEY)
@@ -565,6 +616,8 @@ window.__ModuleLoader__.load({
             order: isRecord(parsed.order) ? parsed.order : {},
             collapsed: isRecord(parsed.collapsed) ? parsed.collapsed : {},
             children: normalizeChildren(parsed.children),
+            directories: normalizeDirectories(parsed.directories),
+            backings: normalizeBackings(parsed.backings),
           }
         } catch {
           return empty
@@ -1241,10 +1294,20 @@ window.__ModuleLoader__.load({
                   for (const [sessionId, groupKey] of Object.entries(assign)) {
                     if (doomed.has(groupKey)) delete assign[sessionId]
                   }
+                  const directories = { ...current.directories }
+                  for (const groupId of Object.keys(directories)) {
+                    if (doomed.has(groupId)) delete directories[groupId]
+                  }
+                  const backings = { ...current.backings }
+                  for (const groupId of Object.keys(backings)) {
+                    if (doomed.has(groupId)) delete backings[groupId]
+                  }
                   return {
                     ...current,
                     children: current.children.filter(entry => !doomed.has(entry.id)),
                     assign,
+                    directories,
+                    backings,
                   }
                 })
                 notify(t('deleted'), true)
@@ -1271,10 +1334,20 @@ window.__ModuleLoader__.load({
                   for (const [sessionId, groupKey] of Object.entries(assign)) {
                     if (orphans.has(groupKey)) delete assign[sessionId]
                   }
+                  const directories = { ...current.directories }
+                  for (const groupId of Object.keys(directories)) {
+                    if (orphans.has(groupId)) delete directories[groupId]
+                  }
+                  const backings = { ...current.backings }
+                  for (const groupId of Object.keys(backings)) {
+                    if (orphans.has(groupId)) delete backings[groupId]
+                  }
                   return {
                     ...current,
                     children: current.children.filter(entry => !orphans.has(entry.id)),
                     assign,
+                    directories,
+                    backings,
                   }
                 })
               }
@@ -1808,14 +1881,24 @@ window.__ModuleLoader__.load({
 
           const items = workspaceSnapshot.items
           const view = useMemo(() => {
+            /* A Host Workspace linked to a virtual group's chosen directory is
+             * that group's backing: keep it in the registry (sessions created
+             * there then have a real owning Workspace) but draw the virtual
+             * group instead of the backing row at its path position. */
+            const hidden = new Set(Object.values(state.backings))
+            const visibleItems = items.filter(item => !hidden.has(item.workspaceId))
+
             const byId = new Map(items.map(item => [item.workspaceId, item]))
             const byPath = new Map(items.map(item => [item.path, item.workspaceId]))
             const paths = items.map(item => item.path)
 
             /* Real workspaces nest by path ancestry. */
             const realParentOf = new Map()
-            for (const item of items) {
-              const parentPath = owningParentPath(item.path, paths)
+            for (const item of visibleItems) {
+              let parentPath = owningParentPath(item.path, paths)
+              for (let guard = 0; parentPath !== null && hidden.has(byPath.get(parentPath)) && guard < 64; guard += 1) {
+                parentPath = owningParentPath(parentPath, paths)
+              }
               if (parentPath === null) continue
               const parentId = byPath.get(parentPath)
               if (parentId !== undefined) realParentOf.set(item.workspaceId, parentId)
@@ -1834,7 +1917,7 @@ window.__ModuleLoader__.load({
 
             const parentOf = new Map(realParentOf)
             const nodesById = new Map()
-            for (const item of items) {
+            for (const item of visibleItems) {
               nodesById.set(item.workspaceId, {
                 workspaceId: item.workspaceId,
                 title: item.title,
@@ -1863,10 +1946,19 @@ window.__ModuleLoader__.load({
                 placed += 1
                 parentOf.set(record.id, record.parentId)
                 const realId = parent.virtual ? realIdOf(record.parentId) : parent.workspaceId
+                const configured =
+                  typeof state.directories[record.id] === 'string' ? state.directories[record.id].trim() : ''
                 nodesById.set(record.id, {
                   workspaceId: record.id,
                   title: record.title,
-                  path: realId === undefined ? parent.path : (byId.get(realId) || parent).path,
+                  path:
+                    configured !== ''
+                      ? configured
+                      : realId === undefined
+                        ? parent.path
+                    : (byId.get(realId) || parent).path,
+                  directory: configured !== '' ? configured : null,
+                  backingId: typeof state.backings[record.id] === 'string' ? state.backings[record.id] : null,
                   virtual: true,
                   parentId: record.parentId,
                 })
@@ -1878,7 +1970,7 @@ window.__ModuleLoader__.load({
 
             const childrenOf = new Map()
             const roots = []
-            for (const item of items) {
+            for (const item of visibleItems) {
               const parentId = realParentOf.get(item.workspaceId)
               if (parentId === undefined) {
                 roots.push(nodesById.get(item.workspaceId))
@@ -1902,11 +1994,18 @@ window.__ModuleLoader__.load({
             for (const item of items) for (const id of item.sessionIds) realOwner.set(id, item.workspaceId)
             const currentId = list.ids.find(id => ((list.byId[id] && list.byId[id].retainedBy.mainView) || 0) > 0) || null
 
+            const backingOwner = new Map()
+            for (const [groupId, workspaceId] of Object.entries(state.backings)) {
+              if (nodesById.has(groupId)) backingOwner.set(workspaceId, groupId)
+            }
+
             const ownerOf = id => {
               const assigned = state.assign[id]
               if (typeof assigned === 'string' && nodesById.has(assigned)) return assigned
               const real = realOwner.get(id)
               if (real === undefined) return UNGROUPED
+              const backingGroup = backingOwner.get(real)
+              if (backingGroup !== undefined) return backingGroup
               /* A session whose real workspace is not visible belongs to no group */
               return nodesById.has(real) ? real : UNGROUPED
             }
@@ -1970,7 +2069,7 @@ window.__ModuleLoader__.load({
             for (const bucket of members.values()) visibleCount += bucket.length
 
             return { byId, nodesById, parentOf, childrenOf, roots, members, currentId, ownerOf, realOwner, realOf, archived, pinned, filtering, visibleCount }
-          }, [items, list, state.order, state.assign, state.children, workspaceSnapshot.archivedSessionIds, workspaceSnapshot.pinnedSessionIds, query, showArchived])
+          }, [items, list, state.order, state.assign, state.children, state.directories, state.backings, workspaceSnapshot.archivedSessionIds, workspaceSnapshot.pinnedSessionIds, query, showArchived])
 
           const setExpanded = useCallback((workspaceId, expanded) => {
             store.update(current => ({
@@ -2096,6 +2195,27 @@ window.__ModuleLoader__.load({
                 uiWorkspace.startSession()
                 return
               }
+              /* A user-chosen directory wins over the ancestor default: the
+               * directory has a Host Workspace backing it.  Create the Session
+               * through that Workspace so it has a real owner (creating by cwd
+               * alone leaves the blank conversation without a Workspace and
+               * the composer refuses input), then file it into this virtual
+               * group like a drag does. */
+              if (typeof node.directory === 'string' && node.directory !== '') {
+                const backingId = typeof node.backingId === 'string' && node.backingId !== '' ? node.backingId : null
+                const creating =
+                  backingId !== null ? sessions.create({ workspaceId: backingId }) : sessions.create({ cwd: node.directory })
+                void creating
+                  .then(sessionId => {
+                    assignSession(sessionId, groupId, undefined)
+                    uiWorkspace.openSession(sessionId)
+                  })
+                  .catch(failure => {
+                    const message = failure && failure.message ? String(failure.message) : String(failure)
+                    notify(t('errors.createFailed', { message }), false)
+                  })
+                return
+              }
               void uiWorkspace
                 .openWorkspace(realId, sessionId => {
                   assignSession(sessionId, groupId, undefined)
@@ -2105,7 +2225,7 @@ window.__ModuleLoader__.load({
                   notify(t('errors.createFailed', { message }), false)
                 })
             },
-            [view, uiWorkspace, assignSession, notify, t],
+            [view, uiWorkspace, sessions, assignSession, notify, t],
           )
 
           const openMenu = (target, label) => {
@@ -2134,7 +2254,55 @@ window.__ModuleLoader__.load({
             if (menuWorkspace === null) return []
             const groupId = menuWorkspace.workspaceId
             const realId = view.realOf.get(groupId)
-            return [
+
+            const chooseDirectory = () => {
+              void (async () => {
+                try {
+                  const picked = await uiWorkspace.pickDirectory()
+                  if (picked === null || picked === undefined) return
+                  const directory = String(picked).trim()
+                  if (directory === '') return
+                  /* A blank session created by cwd alone has no owning
+                   * Workspace and cannot use the composer.  Give the chosen
+                   * directory a real Host Workspace as its backing, hidden
+                   * from the tree behind this virtual group. */
+                  const norm = value => String(value).replace(/[\\/]+$/, '').toLowerCase()
+                  const known = workspaces.list.getSnapshot().items
+                  const match = known.find(item => norm(item.path) === norm(directory))
+                  let backingId = match === undefined ? null : match.workspaceId
+                  if (backingId === null) {
+                    const created = await workspaces.create({ path: directory })
+                    if (created !== null && created !== undefined && typeof created.workspaceId === 'string') {
+                      backingId = created.workspaceId
+                    }
+                  }
+                  if (backingId === null) throw new Error('the Host returned no Workspace id')
+                  store.update(current => ({
+                    ...current,
+                    directories: { ...current.directories, [groupId]: directory },
+                    backings: { ...current.backings, [groupId]: backingId },
+                    collapsed: { ...current.collapsed, [groupId]: false },
+                  }))
+                  notify(t('directory.set', { path: directory }), true)
+                } catch (failure) {
+                  const message = failure && failure.message ? String(failure.message) : String(failure)
+                  notify(t('directory.pickFailed', { message }), false)
+                }
+              })()
+            }
+
+            const clearDirectory = () => {
+              store.update(current => {
+                const directories = { ...current.directories }
+                delete directories[groupId]
+                const backings = { ...current.backings }
+                delete backings[groupId]
+                return { ...current, directories, backings }
+              })
+              notify(t('directory.cleared'), true)
+            }
+
+            const items = [
               {
                 id: 'addChild',
                 label: t('menu.addChild'),
@@ -2152,6 +2320,35 @@ window.__ModuleLoader__.load({
                 icon: IconPlus,
                 onSelect: () => startSessionInGroup(groupId, realId),
               },
+            ]
+            if (menuWorkspace.virtual === true) {
+              if (typeof menuWorkspace.directory === 'string' && menuWorkspace.directory !== '') {
+                items.push(
+                  {
+                    id: 'changeDirectory',
+                    label: t('menu.changeDirectory'),
+                    icon: IconFolder,
+                    separatorBefore: true,
+                    onSelect: chooseDirectory,
+                  },
+                  {
+                    id: 'clearDirectory',
+                    label: t('menu.clearDirectory'),
+                    icon: IconClose,
+                    onSelect: clearDirectory,
+                  },
+                )
+              } else {
+                items.push({
+                  id: 'setDirectory',
+                  label: t('menu.setDirectory'),
+                  icon: IconFolder,
+                  separatorBefore: true,
+                  onSelect: chooseDirectory,
+                })
+              }
+            }
+            items.push(
               {
                 id: 'rename',
                 label: t('actions.rename'),
@@ -2166,8 +2363,9 @@ window.__ModuleLoader__.load({
                 danger: true,
                 onSelect: () => setDeleting(menuWorkspace),
               },
-            ]
-          }, [menuWorkspace, t, view, startSessionInGroup])
+            )
+            return items
+          }, [menuWorkspace, t, view, startSessionInGroup, uiWorkspace, notify])
 
           const commitTitle = () => {
             /* Escape sets the cancel flag first; the input then unmounts and its

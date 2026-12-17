@@ -7,7 +7,8 @@ into a tree: a workspace can own child workspace *groups*, sessions can be filed
 under any group, and the section title becomes yours to name.
 
 A child is a grouping record kept by this plugin, not a new folder on disk — the
-project directory is left exactly as it was.
+project directory is left exactly as it was. A child group can optionally carry a
+working directory: new sessions started from that group then run in that folder.
 
 ## What it does
 
@@ -24,6 +25,20 @@ project directory is left exactly as it was.
   session in the nearest real workspace above it (the root, or the parent group's
   real workspace), then files the new row under the child. The child never becomes
   a workspace, so DSH's path binding stays consistent.
+- **Optional working directory for a child group.** The `…` menu of a child group
+offers **设置工作目录… / Set working directory…**. Pick a folder and the group's `+`
+starts new sessions in that folder; the session is still filed under the child
+group. Use **更改工作目录…** to pick another folder, or **清除工作目录** to go back to
+the nearest real ancestor's directory. Existing sessions keep the directory they
+were created with.
+- **How a chosen directory is backed.** DSH only lets a session send messages
+when a real Workspace owns it. Setting a group's directory therefore uses the
+existing DSH Workspace at that path, or creates one if there is none. While that
+Workspace is bound to the group its row is hidden from this sidebar and the
+virtual group takes its place; new sessions are created through the real
+Workspace, so they open normally. **清除工作目录** only unbinds the Workspace: it
+becomes a normal visible workspace again. Deleting the group leaves the backing
+Workspace in place as well.
 - **File sessions under any workspace.** Drag a session row onto a workspace
   header, or drop it above/below another session to place it exactly. The `…` menu
   on every session also offers **移动到工作区 / Move to workspace** with one entry
@@ -69,11 +84,13 @@ workspace with a different path. Filing a session under another workspace is a
 dropped it on, and open/fork/archive keep working, but the session's own working
 directory is unchanged.
 
-A child workspace is a group, so it has no directory of its own either — the `+`
-on a child starts its session in the nearest real workspace above it, and the
-session then appears under that child. Deleting a child group deletes the record
-and its nested groups; the sessions it showed return to the workspace that really
-owns them.
+A child workspace is a group, so by default it has no directory of its own either —
+the `+` on a child starts its session in the nearest real workspace above it, and
+the session then appears under that child. Set a working directory on the group
+to override that default for new sessions; existing sessions keep the directory
+they were created with. Deleting a child group deletes the record and its nested
+groups, and removes their directory settings; the sessions it showed return to
+the workspace that really owns them.
 
 This plugin replaces the shipped workspace browser (it registers the same sidebar
 seat at a lower priority, which is the only way to own the section title and the
@@ -109,6 +126,8 @@ Right-click any workspace in the sidebar.
 | --- | --- |
 | Rename the section title | double-click the 「工作区」 label |
 | Add a child workspace | workspace `…` menu → 添加子工作区 |
+| Set a child group's working directory | child group `…` menu → 设置工作目录… |
+| Change or clear that directory | child group `…` menu → 更改工作目录… / 清除工作目录 |
 | Reorder workspaces | drag a workspace row above or below a sibling that shares its parent |
 | New session in a child | the `+` on the child's row |
 | File a session under another workspace | drag the session row, or session `…` menu → 移动到工作区 |
